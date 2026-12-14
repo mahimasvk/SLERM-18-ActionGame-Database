@@ -1,0 +1,128 @@
+-- Query 1: Highest-Rated Core Action Games With 1,000+ User Ratings, Including Developer and Publisher
+-- Requirements: A, B
+
+SELECT g.name,
+       d.company_name AS developer,
+       p.company_name AS publisher,
+       g.release_year,
+       g.rating,
+       g.ratings_count
+FROM games AS g JOIN genres AS ge
+  ON g.genre_id = ge.genre_id
+LEFT JOIN companies AS d
+  ON g.developer_id = d.company_id
+LEFT JOIN companies AS p
+  ON g.publisher_id = p.company_id
+WHERE ge.genre_name = 'Action'
+  AND g.ratings_count >= 1000
+ORDER BY g.rating DESC, g.ratings_count DESC
+LIMIT 10;
+
+
+-- Query 2: Developers Ranked by Number of Core Action Games, With Their Average Ratings
+-- Requirements: A, B, C
+
+WITH developer_totals (developer, num_games, avg_rating, avg_metacritic) AS
+    (SELECT c.company_name,
+            count(g.game_id),
+            round(avg(g.rating), 2),
+            round(avg(g.metacritic), 1)
+     FROM games AS g JOIN companies AS c
+       ON g.developer_id = c.company_id
+     GROUP BY c.company_name
+     HAVING count(g.game_id) >= 2)
+SELECT dense_rank() OVER (ORDER BY num_games DESC) AS developer_rank,
+       developer,
+       num_games,
+       avg_rating,
+       avg_metacritic
+FROM developer_totals
+ORDER BY developer_rank, avg_rating DESC;
+
+
+-- Query 3: Publishers by Number of Core Action Games, Their Reach in User Ratings, and How Many They Developed Themselves
+-- Requirements: A, B, C
+
+SELECT p.company_name AS publisher,
+       count(g.game_id) AS num_games,
+       count(DISTINCT g.developer_id) AS different_developers,
+       sum(CASE WHEN g.developer_id = g.publisher_id THEN 1 ELSE 0 END) AS self_developed,
+       sum(g.ratings_count) AS total_user_ratings
+FROM games AS g JOIN companies AS p
+  ON g.publisher_id = p.company_id
+JOIN genres AS ge
+  ON g.genre_id = ge.genre_id
+WHERE ge.genre_name = 'Action'
+  AND g.release_year BETWEEN 2000 AND 2025
+GROUP BY p.company_name
+HAVING count(g.game_id) >= 3
+ORDER BY num_games DESC, total_user_ratings DESC;
+
+
+-- Query 4: Core Action Games Released Per Year With Year-Over-Year Percent Change
+-- Requirements: A, B, C
+
+WITH yearly_games (release_year, num_games) AS
+    (SELECT g.release_year,
+            count(g.game_id)
+     FROM games AS g JOIN genres AS ge
+       ON g.genre_id = ge.genre_id
+     WHERE ge.genre_name = 'Action'
+       AND g.release_year BETWEEN 2000 AND 2025
+     GROUP BY g.release_year)
+SELECT cur.release_year,
+       cur.num_games,
+       prev.num_games AS prev_year_games,
+       percent_change(cur.num_games, prev.num_games) AS pct_change
+FROM yearly_games AS cur JOIN yearly_games AS prev
+  ON cur.release_year = prev.release_year + 1
+ORDER BY cur.release_year;
+
+
+-- Query 5: Developers Whose Core Action Games Cover Every Platform
+-- Requirements: A, B, C, D
+
+SELECT c.company_name AS developer,
+       count(DISTINCT g.game_id) AS num_games,
+       count(DISTINCT gp.platform_id) AS platforms_covered
+FROM games AS g JOIN companies AS c
+  ON g.developer_id = c.company_id
+JOIN game_platforms AS gp
+  ON g.game_id = gp.game_id
+GROUP BY c.company_name
+HAVING count(DISTINCT gp.platform_id) = (SELECT count(platform_id)
+                                         FROM platforms)
+ORDER BY platforms_covered DESC, num_games DESC;
+
+
+-- Query 6: Correlation Between User Rating and Metacritic Score by Genre
+-- Requirements: A, B, C
+
+SELECT ge.genre_name,
+       count(g.metacritic) AS games_with_metacritic,
+       round(CAST(corr(g.metacritic, g.rating) AS numeric), 2) AS correlation_r,
+       round(CAST(regr_slope(g.metacritic, g.rating) AS numeric), 1) AS metacritic_points_per_star,
+       round(CAST(regr_r2(g.metacritic, g.rating) AS numeric), 3) AS r_squared
+FROM games AS g JOIN genres AS ge
+  ON g.genre_id = ge.genre_id
+WHERE g.metacritic >= 0
+GROUP BY ge.genre_name
+HAVING count(g.metacritic) >= 20
+ORDER BY correlation_r DESC;
+
+
+-- Query 7: Developers With at Least One Game Available on Mobile, and the Games
+-- Requirements: A, B, D
+
+SELECT c.company_name AS developer,
+       g.name AS mobile_game,
+       g.release_year,
+       g.rating
+FROM companies AS c JOIN games AS g
+  ON c.company_id = g.developer_id
+WHERE EXISTS (SELECT gp.game_id
+              FROM game_platforms AS gp JOIN platforms AS p
+                ON gp.platform_id = p.platform_id
+              WHERE gp.game_id = g.game_id
+                AND p.platform_name = 'Mobile')
+ORDER BY c.company_name, g.release_year;
